@@ -96,9 +96,6 @@ data:
 
             proxy_connect_timeout 2s;
             proxy_read_timeout 10s;
-            # nova conexão = o Service pode escolher outro pod
-            proxy_next_upstream error timeout http_502 http_503 http_504;
-            proxy_next_upstream_tries 3;
         }
 
         location = /nginx-health {
@@ -367,7 +364,7 @@ spec:
         app.kubernetes.io/component: frontend
       annotations:
         # configuração nova do NGINX = pods novos
-        checksum/config: 4a9d9bf4bf614d5195747963e7ac0ca00f4d4138a6f713a50393451b777c6a5a
+        checksum/config: eeb561d7421e96f3303fea1533e305ee3bdcf608f07ad281c7174844fba21b41
     spec:
       containers:
         - name: frontend

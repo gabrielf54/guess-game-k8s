@@ -38,9 +38,6 @@ data:
 
             proxy_connect_timeout 2s;
             proxy_read_timeout 10s;
-            # nova conexão = o Service pode escolher outro pod
-            proxy_next_upstream error timeout http_502 http_503 http_504;
-            proxy_next_upstream_tries 3;
         }
 
         location = /nginx-health {

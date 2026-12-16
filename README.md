@@ -36,6 +36,8 @@ kubectl get nodes          # 1 server e 2 agents, todos Ready
 
 O arquivo [`k8s/k3d-cluster.yaml`](k8s/k3d-cluster.yaml) cria o cluster `guess-game` com 1 server e 2 agents. Ele liga a porta **8080** do computador ao NodePort **30080** do frontend.
 
+Se a porta 8080 do computador estiver ocupada, troque `8080:30080` no arquivo por outra porta livre (por exemplo, `8090:30080`) e use essa porta no passo 4.
+
 Se você já tem um cluster k3d (o da máquina virtual do curso, por exemplo), pule este passo e acesse pelo `port-forward`, como mostra o passo 4.
 
 ### 3. Instale o jogo
@@ -101,7 +103,7 @@ kubectl delete -f k8s/manifests/            # caminho B
 k3d cluster delete guess-game               # apaga o cluster inteiro
 ```
 
-O `helm uninstall` mantém o volume do banco (PVC). Se você instalar o jogo de novo, os jogos criados antes continuam lá. Para apagar os dados, rode `kubectl delete namespace guess-game`.
+O `helm uninstall` mantém o volume do banco (PVC): se você instalar o jogo de novo, os jogos criados antes continuam lá. Para apagar os dados, rode `kubectl delete namespace guess-game`. O `kubectl delete -f k8s/manifests/` apaga o namespace, e com ele o volume.
 
 ## Arquitetura
 
@@ -275,8 +277,8 @@ Cada linha mostra o pod que atendeu a requisição.
 # o processo principal de um backend morre: o kubelet reinicia o container (RESTARTS sobe)
 kubectl -n guess-game exec deploy/guess-game-backend -c backend -- sh -c 'kill 1'
 
-# um pod é apagado: o Deployment cria outro
-kubectl -n guess-game delete pod -l app.kubernetes.io/component=backend --wait=false
+# um pod é apagado: o Deployment cria outro no lugar
+kubectl -n guess-game get pods -l app.kubernetes.io/component=backend -o name | head -n 1 | xargs kubectl -n guess-game delete --wait=false
 
 kubectl -n guess-game get pods -w
 ```
