@@ -2,7 +2,8 @@
 ARG NODE_VERSION=18.17.0-alpine
 ARG NGINX_VERSION=1.28.3-alpine
 
-FROM node:${NODE_VERSION} AS build
+# o build do React gera arquivos estáticos: roda na arquitetura da máquina, mesmo num build multi-arquitetura
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION} AS build
 WORKDIR /app
 
 # não baixa o binário do cypress
