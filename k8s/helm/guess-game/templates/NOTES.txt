@@ -1,0 +1,11 @@
+Jogo instalado no namespace {{ .Release.Namespace }}.
+{{ if eq .Values.frontend.service.type "NodePort" }}
+Acesso pelo NodePort {{ .Values.frontend.service.nodePort }}.
+No cluster k3d criado com k8s/k3d-cluster.yaml: http://localhost:8080
+{{ end }}
+Acesso por port-forward (qualquer cluster):
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "guess-game.name" . }}-frontend 8081:{{ .Values.frontend.service.port }}
+  e abra http://localhost:8081
+
+Situação:
+  kubectl -n {{ .Release.Namespace }} get pods,svc,hpa,pvc

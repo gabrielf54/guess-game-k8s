@@ -1,0 +1,17 @@
+# endereço estável do backend; distribui as requisições entre os pods prontos
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "guess-game.backendHost" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guess-game.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "guess-game.selector" (list . "backend") | nindent 4 }}
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http

@@ -1,0 +1,14 @@
+# roda uma vez, quando o volume do banco é criado.
+# Cria a tabela antes dos backends: várias réplicas rodando o CREATE TABLE
+# da aplicação ao mesmo tempo podem dar erro de chave duplicada.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "guess-game.name" . }}-postgres-init
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guess-game.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+data:
+  01-schema.sql: |
+{{ .Files.Get "files/01-schema.sql" | indent 4 }}

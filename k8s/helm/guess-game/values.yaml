@@ -1,0 +1,73 @@
+# Valores padrão do chart. Para mudar um valor sem editar este arquivo:
+#   helm upgrade guess-game k8s/helm/guess-game -n guess-game --set backend.image.tag=1.0.1
+
+postgres:
+  image:
+    repository: docker.io/library/postgres
+    tag: "16.16-alpine"
+  auth:
+    database: guess
+    username: guess
+    password: guess_secret
+  storage:
+    size: 1Gi
+    # vazio = StorageClass padrão do cluster (local-path no k3d)
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+backend:
+  image:
+    repository: docker.io/gabrielf54/guess-game-backend
+    tag: "1.0.0"
+    pullPolicy: IfNotPresent
+  # usado só se o HPA estiver desligado
+  replicas: 2
+  # workers do gunicorn em cada pod
+  workers: 2
+  # o HPA calcula a porcentagem de CPU sobre o requests.cpu
+  resources:
+    requests:
+      cpu: 200m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    cpuAverageUtilization: 50
+    # só aumenta se a CPU ficar alta por 60 s: o pico de quando um pod (re)inicia não dispara o HPA
+    scaleUpStabilizationSeconds: 60
+    # espera 60 s com CPU baixa antes de remover réplicas (o padrão do Kubernetes é 300 s)
+    scaleDownStabilizationSeconds: 60
+
+frontend:
+  image:
+    repository: docker.io/gabrielf54/guess-game-frontend
+    tag: "1.0.0"
+    pullPolicy: IfNotPresent
+  replicas: 2
+  service:
+    # NodePort publica o frontend na porta nodePort de todos os nós.
+    # ClusterIP também funciona, acessando com kubectl port-forward.
+    type: NodePort
+    port: 80
+    nodePort: 30080
+  resources:
+    requests:
+      cpu: 50m
+      memory: 32Mi
+    limits:
+      cpu: 250m
+      memory: 128Mi
+
+# só o backend conecta no Postgres
+networkPolicy:
+  enabled: true
