@@ -1,215 +1,329 @@
-# Jogo de Adivinhação com Docker Compose
+# Jogo de Adivinhação no Kubernetes
 
-Trabalho prático da Unidade 1 (Docker) da disciplina de Conteinerização com Kubernetes.
+Trabalho prático da Unidade 2 (Kubernetes) da disciplina de Conteinerização com Kubernetes.
 
-O jogo é o [fams/guess_game](https://github.com/fams/guess_game): backend em Flask (Python 3.12), frontend em React (Node 18) e banco Postgres. Este repositório **não altera o código da aplicação**. Ele acrescenta só a conteinerização: Dockerfiles, configuração do NGINX, `docker-compose.yml` e `.env`.
+Este trabalho refaz no Kubernetes o [trabalho da Unidade 1](https://github.com/gabrielf54/guess-game-docker), que rodava o jogo [fams/guess_game](https://github.com/fams/guess_game) com Docker Compose. O jogo tem um backend Flask (Python 3.12), um frontend React (Node 18) servido pelo NGINX e um banco Postgres. **O código da aplicação não foi alterado.**
 
-O README original do jogo está em [README-ORIGINAL.md](README-ORIGINAL.md).
+- Tudo o que é aplicado no cluster fica em [`k8s/`](k8s).
+- As imagens já estão no Docker Hub, então **não é preciso construir nada**:
+  - [`gabrielf54/guess-game-backend:1.0.0`](https://hub.docker.com/r/gabrielf54/guess-game-backend)
+  - [`gabrielf54/guess-game-frontend:1.0.0`](https://hub.docker.com/r/gabrielf54/guess-game-frontend)
+- Para instalar, há o chart Helm (bônus) e os mesmos objetos em YAML puro, para quem usa só o `kubectl`.
+- O backend tem **HPA**: varia de 2 a 6 réplicas conforme o uso de CPU.
 
-## Acesso
+## Como rodar
 
-Depois do `docker compose up`, o jogo fica em:
+### Pré-requisitos
 
-http://localhost:8000
+- Docker
+- [k3d](https://k3d.io) v5
+- `kubectl`
+- [Helm](https://helm.sh) 3 ou mais novo (opcional: sem ele, use o caminho B)
 
-- Frontend: `http://localhost:8000/` (rotas `/maker` e `/breaker`)
-- API, pelo mesmo NGINX: `http://localhost:8000/api/...` (ex.: `http://localhost:8000/api/health`)
+### 1. Baixe o repositório
 
-A porta do host é a variável `HTTP_PORT` do `.env`.
+```bash
+git clone https://github.com/gabrielf54/guess-game-k8s.git
+cd guess-game-k8s
+```
+
+### 2. Crie o cluster
+
+```bash
+k3d cluster create --config k8s/k3d-cluster.yaml
+kubectl get nodes          # 1 server e 2 agents, todos Ready
+```
+
+O arquivo [`k8s/k3d-cluster.yaml`](k8s/k3d-cluster.yaml) cria o cluster `guess-game` com 1 server e 2 agents. Ele liga a porta **8080** do computador ao NodePort **30080** do frontend.
+
+Se você já tem um cluster k3d (o da máquina virtual do curso, por exemplo), pule este passo e acesse pelo `port-forward`, como mostra o passo 4.
+
+### 3. Instale o jogo
+
+Escolha **um** dos caminhos.
+
+**A. Com Helm (recomendado)**
+
+```bash
+helm install guess-game k8s/helm/guess-game -n guess-game --create-namespace --wait
+```
+
+**B. Sem Helm, com `kubectl`**
+
+```bash
+kubectl apply -f k8s/manifests/
+kubectl -n guess-game rollout status deploy/guess-game-backend
+kubectl -n guess-game rollout status deploy/guess-game-frontend
+```
+
+Na primeira vez, o cluster baixa as imagens do Docker Hub, o que leva um ou dois minutos. Depois, confira:
+
+```bash
+kubectl -n guess-game get pods,svc,hpa,pvc
+```
+
+O resultado esperado:
+
+- 1 pod `guess-game-postgres-0`, 2 pods `guess-game-backend-*` e 2 pods `guess-game-frontend-*`, todos `Running` e `1/1`.
+- O HPA mostra `cpu: <n>%/50%`. Logo depois da instalação ele mostra `<unknown>` por cerca de um minuto, até chegar a primeira medida de CPU.
+
+### 4. Acesse o jogo
+
+- **No cluster criado no passo 2:** abra **http://localhost:8080**.
+- **Em outro cluster**, ou se a porta 8080 estiver ocupada, use port-forward:
+
+  ```bash
+  kubectl -n guess-game port-forward svc/guess-game-frontend 8081:80
+  ```
+
+  Deixe o comando rodando e abra **http://localhost:8081**.
+
+Para jogar:
+
+1. Em **Maker**, digite uma senha e envie. Guarde o `game_id`.
+2. Em **Breaker**, informe o `game_id` e tente adivinhar a senha.
+
+Pela linha de comando (troque `8080` por `8081` se estiver usando port-forward):
+
+```bash
+curl -X POST -H "Content-Type: application/json" -d '{"password":"kubernetes"}' http://localhost:8080/api/create
+# {"game_id":"<id>"}
+curl -X POST -H "Content-Type: application/json" -d '{"guess":"kubernetez"}' http://localhost:8080/api/guess/<id>
+curl -X POST -H "Content-Type: application/json" -d '{"guess":"kubernetes"}' http://localhost:8080/api/guess/<id>
+# {"result":"Correct"}
+```
+
+### 5. Remova
+
+```bash
+helm uninstall guess-game -n guess-game     # caminho A
+kubectl delete -f k8s/manifests/            # caminho B
+k3d cluster delete guess-game               # apaga o cluster inteiro
+```
+
+O `helm uninstall` mantém o volume do banco (PVC). Se você instalar o jogo de novo, os jogos criados antes continuam lá. Para apagar os dados, rode `kubectl delete namespace guess-game`.
 
 ## Arquitetura
 
 ```
-navegador -> nginx (porta 8000) -> backend x3 -> postgres (volume pgdata)
+navegador
+   │  http://localhost:8080  (NodePort 30080, ou port-forward)
+   ▼
+Service guess-game-frontend (NodePort)
+   ▼
+Deployment guess-game-frontend: NGINX x2
+   │  serve o React e repassa /api/* para o backend
+   ▼
+Service guess-game-backend (ClusterIP :5000)          ◄── HPA: 2 a 6 réplicas pela CPU
+   ▼
+Deployment guess-game-backend: Flask + gunicorn
+   │  (a NetworkPolicy só deixa o backend chegar ao banco)
+   ▼
+Service guess-game-postgres (ClusterIP :5432)
+   ▼
+StatefulSet guess-game-postgres ──► PVC data-guess-game-postgres-0 (1Gi, local-path)
 ```
 
-Redes: `web` (só o nginx), `app` (nginx e backend) e `data` (backend e banco).
+## Componentes instalados
 
-## Arquivos
+### Objetos do jogo (namespace `guess-game`)
 
-| Arquivo | Para que serve |
+| Objeto | Nome | Para que serve |
+|---|---|---|
+| Namespace | `guess-game` | Separa o jogo do resto do cluster. |
+| Secret | `guess-game-db` | Nome do banco, usuário e senha do Postgres. O banco e o backend leem daqui. |
+| ConfigMap | `guess-game-postgres-init` | Script SQL que cria a tabela `game` quando o volume do banco é criado. |
+| StatefulSet | `guess-game-postgres` | O Postgres (`postgres:16.16-alpine`), com 1 réplica e volume próprio. |
+| PersistentVolumeClaim | `data-guess-game-postgres-0` | Volume de 1Gi com os dados do banco, criado pelo `volumeClaimTemplates` do StatefulSet. |
+| Service (ClusterIP) | `guess-game-postgres` | Endereço fixo do banco dentro do cluster (porta 5432). |
+| NetworkPolicy | `guess-game-postgres` | Só os pods do backend abrem conexão com o banco. |
+| Deployment | `guess-game-backend` | A API Flask, rodando com o gunicorn (2 workers por pod). |
+| Service (ClusterIP) | `guess-game-backend` | Distribui as requisições entre os pods do backend que estão prontos (porta 5000). |
+| HorizontalPodAutoscaler | `guess-game-backend` | Muda o número de réplicas do backend entre 2 e 6, mirando 50% de CPU. |
+| ConfigMap | `guess-game-frontend-nginx` | Configuração do NGINX: serve o React e faz o proxy de `/api` para o backend. |
+| Deployment | `guess-game-frontend` | O NGINX com o build do React, em 2 réplicas. |
+| Service (NodePort) | `guess-game-frontend` | Expõe o frontend na porta 30080 de todos os nós. |
+
+### O que o jogo usa do cluster
+
+O k3s já traz estes componentes. O trabalho não instala nenhum outro.
+
+| Componente | Para que serve aqui |
 |---|---|
-| `docker-compose.yml` | Define os serviços `db`, `backend` e `frontend`, o volume e as redes. |
-| `.env` | Versões das imagens, número de réplicas do backend, porta e credenciais. |
-| `Dockerfile` | Imagem do backend Flask (Python 3.12, gunicorn). |
-| `frontend/Dockerfile` | Imagem do frontend: build do React com Node 18 e entrega pelo NGINX. |
-| `nginx/default.conf` | Proxy reverso, balanceamento de carga e entrega do frontend. |
-| `scripts/healthcheck.py` | Healthcheck do backend que testa o caminho até o banco. |
-| `postgres/init/01-schema.sql` | Cria a tabela do jogo quando o volume do banco é criado. |
-| `.dockerignore` | Deixa fora do contexto de build o que as imagens não usam (`.git`, `node_modules`, testes). |
+| metrics-server | Mede a CPU dos pods. O HPA depende dele: `kubectl top pods` deve funcionar. |
+| local-path-provisioner | StorageClass padrão (`local-path`), que cria o volume do Postgres num diretório do nó. |
+| CoreDNS | Resolve os nomes dos Services (`guess-game-backend`, `guess-game-postgres`). |
+| Controlador de NetworkPolicy do k3s | Aplica a NetworkPolicy do banco. |
+
+O Traefik, ingress-controller padrão do k3s, fica desligado no `k8s/k3d-cluster.yaml`: o frontend é acessado direto pela porta do NodePort.
+
+### Estrutura da pasta `k8s/`
+
+| Caminho | O que é |
+|---|---|
+| `k8s/k3d-cluster.yaml` | Configuração do cluster k3d: 1 server, 2 agents, porta 8080 → 30080, Traefik desligado. |
+| `k8s/helm/guess-game/` | Chart Helm com todos os objetos. Os valores ajustáveis ficam em `values.yaml`. |
+| `k8s/manifests/` | Os mesmos objetos em YAML puro, para o `kubectl apply`. |
+| `k8s/gerar-manifests.sh` | Gera `k8s/manifests/guess-game.yaml` a partir do chart (`helm template`). |
+
+Os manifestos YAML são gerados a partir do chart, então os dois caminhos de instalação criam exatamente os mesmos objetos.
 
 ## Decisões de design
 
-### Serviços
+### Do Docker Compose para o Kubernetes
 
-- **`db`**: imagem oficial `postgres`, com a versão no `.env`. Não publica porta no host: só o backend fala com ele.
-- **`backend`**: imagem construída pelo `Dockerfile` da raiz, com `python:3.12-slim`. Roda a aplicação com o **gunicorn** (2 workers por container), servidor WSGI de produção. O `flask run` do `start-backend.sh` é o servidor de desenvolvimento do Flask. O gunicorn é instalado só na imagem; o código e o `requirements.txt` não mudam. Sobe **3 réplicas** (`deploy.replicas`, variável `BACKEND_REPLICAS`) e não publica porta: só é acessível pelo NGINX. A configuração do banco usa as variáveis `FLASK_DB_*` que a aplicação já lê.
-- **`frontend`**: um único container NGINX faz três papéis: serve o build estático do React, é o proxy reverso da API e faz o balanceamento entre as réplicas do backend. A imagem tem duas etapas: `node:18` gera o build (`npm ci` + `npm run build`) e `nginx:alpine` recebe só os arquivos gerados e o `default.conf`. A imagem final não leva Node nem `node_modules`.
+| Unidade 1 (Compose) | Unidade 2 (Kubernetes) |
+|---|---|
+| serviço `db` + volume `pgdata` | StatefulSet + PVC (`volumeClaimTemplates`) |
+| serviço `backend` com `replicas: 3` | Deployment + HPA (2 a 6 réplicas) |
+| `upstream` do NGINX fazendo round robin | Service ClusterIP do backend: o kube-proxy distribui as conexões entre os pods |
+| `restart: unless-stopped` | O Kubernetes recria o container ou o pod sozinho |
+| `healthcheck` | `readinessProbe` e `livenessProbe` |
+| `depends_on: service_healthy` | `initContainer` que espera o Postgres responder |
+| variáveis no `.env` | `values.yaml` do Helm e um Secret para a senha |
+| redes `internal` | NetworkPolicy no banco |
+| porta 8000 publicada | Service NodePort (ou port-forward) |
 
-### Frontend chamando a API pelo mesmo endereço
+### Banco: StatefulSet com volume próprio
 
-O frontend chama `${REACT_APP_BACKEND_URL}/create` e `${REACT_APP_BACKEND_URL}/guess/<id>`. Essa variável é fixada no build com o valor `/api`. As chamadas vão para o mesmo NGINX que entregou a página, e o NGINX repassa ao backend tirando o prefixo (`/api/create` vira `/create`). Assim não precisa de CORS e o backend não fica exposto no host.
+O Postgres roda como **StatefulSet**. Assim o pod `guess-game-postgres-0` mantém o nome e se liga sempre ao mesmo PVC, mesmo quando é recriado. O volume usa a StorageClass padrão do cluster (`local-path` no k3d). A variável `PGDATA` aponta para uma subpasta do volume, porque o `initdb` exige um diretório vazio.
 
-### Balanceamento de carga
+O script do ConfigMap `guess-game-postgres-init` é montado em `/docker-entrypoint-initdb.d` e roda uma vez, quando o volume nasce. Ele cria a tabela `game` antes de os backends subirem. Sem isso, várias réplicas rodando o `CREATE TABLE IF NOT EXISTS` da aplicação ao mesmo tempo podem dar erro de chave duplicada no Postgres.
 
-- O `upstream backend` do NGINX aponta para `backend:5000`, o nome do serviço no Compose. O DNS interno do Docker devolve um IP por réplica.
-- **Estratégia: round robin**, a padrão do NGINX. Cada requisição vai para a próxima instância. As requisições do jogo são curtas e o estado fica no banco, então qualquer instância atende qualquer jogada e não é preciso afinidade de sessão (sticky session).
-- `server backend:5000 resolve` + `resolver 127.0.0.11 valid=5s`: o NGINX (1.27.3 ou mais novo) consulta o DNS do Docker a cada 5 s. Uma réplica nova (`--scale`) ou recriada, com IP novo, entra no balanceamento sem reiniciar o NGINX.
-- Tolerância a falhas: `max_fails=1 fail_timeout=10s` tira por 10 s uma instância que falhou, e `proxy_next_upstream` reenvia a requisição para outra quando a conexão falha. Não há keepalive com o backend: a conexão é aberta a cada requisição, então uma instância morta falha já no connect e até um POST pode ser reenviado com segurança.
-- Para conferir, o NGINX devolve o header **`X-Upstream`** com o IP da instância que respondeu, e o log de acesso registra `upstream=<ip>`.
+### Backend: probes, initContainer e a reconexão com o banco
 
-### Volumes
+- **initContainer `wait-for-postgres`**: roda `pg_isready` até o banco responder. A aplicação conecta no banco ao subir e cai se ele não estiver pronto.
+- **readinessProbe** (`GET /health`): o pod só recebe tráfego do Service quando o Flask responde.
+- **livenessProbe** (`scripts/healthcheck.py`): a aplicação abre **uma** conexão com o Postgres ao subir e não reconecta. Se o banco reinicia, o `/health` continua respondendo "ok", mas toda jogada dá erro 500. O script, que veio da Unidade 1 e já está na imagem, faz uma jogada de verdade num jogo-sentinela (`game_id = healthcheck`). Depois de 3 falhas seguidas, o kubelet reinicia o container, que abre uma conexão nova. Nos testes, depois de reiniciar o Postgres, o jogo voltou sozinho em menos de 1 minuto.
+- **`preStop: sleep 5`**: quando um pod vai parar (numa atualização ou quando o HPA reduz réplicas), ele primeiro sai do Service e só depois o gunicorn recebe o sinal de parada. Sem isso, algumas requisições caíam num pod que já estava parando e davam 502.
+- **Rolling update com `maxUnavailable: 0`**: um pod novo precisa ficar pronto antes de um antigo sair. Nos testes, a troca da versão do backend com o jogo em uso deu 0 erros em 567 requisições.
 
-- **`pgdata`** (volume nomeado, montado em `/var/lib/postgresql/data`): os dados do jogo sobrevivem a `docker compose down` e à troca de versão das imagens. Só somem com `docker compose down -v`.
-- `./postgres/init` é montado em `/docker-entrypoint-initdb.d` (somente leitura). O script roda uma vez, quando o volume é criado, e cria a tabela `game`. Sem ele, as 3 réplicas subindo juntas executariam o `CREATE TABLE IF NOT EXISTS` da aplicação ao mesmo tempo, e o Postgres pode dar erro de chave duplicada nessa corrida. A tabela é a mesma que a aplicação cria; nela o comando vira no-op.
+### HPA (autoscale) do backend
 
-### Redes
-
-| Rede | Quem está nela | Por quê |
-|---|---|---|
-| `web` | frontend | Rede de entrada; é a que publica a porta 8000 no host. |
-| `app` (`internal`) | frontend, backend | Só o NGINX conversa com o backend. |
-| `data` (`internal`) | backend, db | Só o backend conversa com o banco. O NGINX não enxerga o Postgres. |
-
-As redes `internal` não têm saída para fora do Docker.
-
-### Reinício automático e healthchecks
-
-- Todos os serviços têm `restart: unless-stopped`: se o processo principal do container morrer, o Docker sobe o container de novo.
-- Healthchecks: `pg_isready` no banco, `wget /nginx-health` no NGINX e `scripts/healthcheck.py` no backend.
-- Ordem de subida: o backend espera o banco ficar `healthy` (`depends_on: condition: service_healthy`), porque a aplicação abre a conexão com o banco ao iniciar. O NGINX espera o backend ficar `healthy`.
-- **Reconexão com o banco.** A aplicação abre uma única conexão com o Postgres ao subir e não reconecta. Se o banco reiniciar, o `/health` da aplicação continua "ok", mas toda jogada dá erro 500. Duas medidas cobrem isso sem mexer no código:
-  - `depends_on: restart: true`: quando o Compose recria o banco (troca de versão), reinicia o backend junto.
-  - `scripts/healthcheck.py`: o healthcheck do backend faz uma jogada num jogo-sentinela (`game_id = healthcheck`) pela API do próprio container, o que passa pela conexão da aplicação com o banco. Depois de 3 falhas seguidas, encerra o gunicorn; o container sai e o `restart` o sobe de novo, com uma conexão nova. Num teste reiniciando o Postgres, o jogo voltou a responder em cerca de 30 s, sem intervenção.
-- Limites de memória (`deploy.resources.limits`) evitam que um container consuma a máquina toda.
-
-### Atualização trocando a versão da imagem
-
-Toda imagem tem a tag numa variável do `.env`:
-
-| Componente | Variável | Imagem |
-|---|---|---|
-| Backend | `BACKEND_VERSION` (e `PYTHON_VERSION`, base da imagem) | `guess-game-backend:<versão>` |
-| Frontend + NGINX | `FRONTEND_VERSION` (e `NODE_VERSION`, `NGINX_VERSION`, bases da imagem) | `guess-game-frontend:<versão>` |
-| Banco | `POSTGRES_VERSION` | `postgres:<versão>` |
-
-Ao trocar uma tag e rodar `docker compose up -d`, o Compose compara a imagem de cada serviço com a do container que está rodando e **recria só o serviço que mudou**. As versões das imagens base estão fixadas (`3.12.16-slim`, `18.17.0-alpine`, `1.28.3-alpine`, `16.16-alpine`) para o build ser reproduzível: o mesmo `.env` gera as mesmas imagens.
-
-## Como instalar
-
-Pré-requisitos: Docker com o plugin Compose v2 (Docker Desktop no Windows ou macOS, Docker Engine no Linux) e Git.
-
-```bash
-git clone https://github.com/gabrielf54/guess-game-docker.git
-cd guess-game-docker
+```yaml
+minReplicas: 2
+maxReplicas: 6
+metrics: cpu, averageUtilization: 50     # 50% do requests.cpu (200m) = 100m por pod
+behavior:
+  scaleUp:   stabilizationWindowSeconds: 60
+  scaleDown: stabilizationWindowSeconds: 60
 ```
 
-No Windows, se o Git estiver convertendo fins de linha, o `.gitattributes` já força LF nos `.sh` e `.conf`.
+- O HPA calcula a porcentagem sobre o `resources.requests.cpu` do container. Por isso o backend declara `requests.cpu: 200m` e `limits.cpu: 500m`. Sem o `requests`, o HPA mostra `<unknown>` e não escala.
+- **Mínimo de 2 réplicas**: se um pod cair, o outro continua atendendo.
+- **Janela de 60 s para aumentar**: ao subir, um pod gasta CPU por alguns segundos carregando a aplicação. Sem essa janela, o pico de um pod reiniciando fazia o HPA criar réplicas sem haver carga.
+- **Janela de 60 s para reduzir**: o padrão do Kubernetes é 300 s. Com 60 s, o efeito aparece mais rápido na demonstração.
+- Quando o HPA está ligado, o Deployment não define `replicas`. Quem controla o número de pods é o HPA, e um `helm upgrade` não volta o número de réplicas ao valor do arquivo.
 
-## Como rodar
+### Frontend e acesso
 
-```bash
-docker compose up -d --build
-```
+O NGINX da imagem do frontend é configurado por um ConfigMap montado em `/etc/nginx/conf.d/default.conf`. A configuração da Unidade 1 usava o DNS interno do Docker (`127.0.0.11`), que não existe no Kubernetes. A nova faz `proxy_pass http://guess-game-backend:5000/`: o nome do Service é resolvido pelo CoreDNS, e o Service distribui as conexões entre os pods do backend. Como o NGINX abre uma conexão nova a cada requisição, as requisições se espalham entre as réplicas. No teste de carga com 6 réplicas, cada pod atendeu cerca de 1/6 das requisições.
 
-O primeiro build leva alguns minutos (instala as dependências do Node e do Python). Depois:
+O React chama a API em `/api`, no mesmo endereço que entregou a página. Por isso não há CORS e o backend não fica exposto fora do cluster.
 
-```bash
-docker compose ps          # todos devem ficar "healthy"
-```
+O frontend é exposto por um **Service NodePort** na porta fixa 30080. O `k8s/k3d-cluster.yaml` liga essa porta à 8080 do computador. Em qualquer outro cluster, o `kubectl port-forward` funciona sem configuração extra. Para usar só port-forward, instale com `--set frontend.service.type=ClusterIP`.
 
-Abra **http://localhost:8000**:
+### Segredo e NetworkPolicy
 
-1. Em **Maker**, digite uma senha e envie. Guarde o `game_id`.
-2. Em **Breaker**, informe o `game_id` e tente adivinhar.
+- A senha do banco fica num **Secret**, lido pelo Postgres (`envFrom`) e pelo backend (`secretKeyRef`). O valor padrão serve para o trabalho. Para trocá-lo na instalação, use `--set postgres.auth.password=<senha>`.
+- A **NetworkPolicy** `guess-game-postgres` aceita conexões na porta 5432 só dos pods do backend, como a rede `data` da Unidade 1. Nos testes, o pod do frontend não conseguiu abrir conexão com o banco, e o do backend conseguiu.
 
-Pela linha de comando:
+### Imagens
 
-```bash
-curl -X POST -H "Content-Type: application/json" -d '{"password":"docker"}' http://localhost:8000/api/create
-# {"game_id":"<id>"}
-curl -X POST -H "Content-Type: application/json" -d '{"guess":"dokcer"}' http://localhost:8000/api/guess/<id>
-curl -X POST -H "Content-Type: application/json" -d '{"guess":"docker"}' http://localhost:8000/api/guess/<id>
-# {"result":"Correct"}
-```
+As imagens vêm dos mesmos `Dockerfile` e `frontend/Dockerfile` da Unidade 1:
 
-Para parar:
+- **backend**: `python:3.12-slim` com o gunicorn.
+- **frontend**: build do React com `node:18`, entregue por `nginx:alpine`.
+
+Elas foram publicadas para **amd64 e arm64**, para rodar também em Mac com processador Apple. O script [`scripts/publicar-imagens.sh`](scripts/publicar-imagens.sh) faz o build e a publicação:
 
 ```bash
-docker compose down        # para e remove os containers; os dados ficam no volume
-docker compose down -v     # também apaga o volume (perde os jogos)
+docker login
+sh scripts/publicar-imagens.sh <usuario-docker-hub> 1.0.0
 ```
 
 ## Como testar o que foi pedido
 
-### Balanceamento
+### HPA (autoscale)
+
+Gere carga no backend com um pod temporário. Ele dispara 20 laços de requisições por 3 minutos e depois termina sozinho:
 
 ```bash
-for i in 1 2 3 4 5 6; do curl -s -D - -o /dev/null http://localhost:8000/api/health | grep -i x-upstream; done
-docker compose logs frontend | grep upstream=      # log do NGINX
-docker compose logs backend | grep "POST /guess"   # cada linha mostra a réplica (backend-1, -2, -3)
+kubectl -n guess-game run carga --image=busybox:1.36 --restart=Never -- \
+  sh -c 'for i in $(seq 1 20); do (while true; do wget -q -O /dev/null http://guess-game-frontend/api/health; done) & done; sleep 180'
+
+kubectl -n guess-game get hpa -w      # Ctrl+C para sair
 ```
 
-### Persistência
+Em cerca de 1 minuto, `REPLICAS` sobe de 2 para até 6. Uns 2 minutos depois de a carga acabar, volta para 2. No teste, a CPU passou de 50% e o HPA foi a 6 réplicas. Depois, remova o pod de carga:
 
 ```bash
-docker compose down
-docker compose up -d
-# um game_id criado antes continua funcionando
+kubectl -n guess-game delete pod carga
 ```
 
-### Reinício automático
+### Balanceamento entre os pods do backend
 
 ```bash
-docker exec guess-game-backend-2 sh -c 'kill 1'
-docker compose ps                                  # backend-2 volta sozinho
-docker inspect -f '{{.RestartCount}}' guess-game-backend-2
+kubectl -n guess-game logs -l app.kubernetes.io/component=backend --prefix --tail=5
 ```
 
-Enquanto a instância está fora, o NGINX manda as jogadas para as outras duas.
+Cada linha mostra o pod que atendeu a requisição.
 
-Obs.: `docker kill` e `docker stop` contam como parada manual e o restart não vale para eles, por isso o teste mata o processo de dentro do container.
-
-### Escalar o backend
+### Recuperação automática
 
 ```bash
-docker compose up -d --scale backend=5
+# o processo principal de um backend morre: o kubelet reinicia o container (RESTARTS sobe)
+kubectl -n guess-game exec deploy/guess-game-backend -c backend -- sh -c 'kill 1'
+
+# um pod é apagado: o Deployment cria outro
+kubectl -n guess-game delete pod -l app.kubernetes.io/component=backend --wait=false
+
+kubectl -n guess-game get pods -w
 ```
 
-## Como atualizar cada componente
-
-O procedimento é sempre: trocar a tag no `.env` e rodar `docker compose up -d`. O Compose recria só o serviço cuja imagem mudou; o volume do banco é mantido.
-
-### Backend
+### Persistência e reinício do banco
 
 ```bash
-# .env: BACKEND_VERSION=1.0.0  ->  BACKEND_VERSION=1.1.0
-docker compose build backend
-docker compose up -d
+# crie um jogo e guarde o game_id; depois apague o pod do banco
+kubectl -n guess-game delete pod guess-game-postgres-0
+kubectl -n guess-game get pods -w
 ```
 
-Só os containers `backend-*` são recriados. O NGINX encontra os IPs novos pelo DNS, sem reiniciar.
+O StatefulSet recria o pod com o mesmo volume. Em menos de 1 minuto, a livenessProbe reinicia os backends, que reconectam, e o `game_id` criado antes volta a funcionar.
 
-### Frontend / NGINX
+### NetworkPolicy
 
 ```bash
-# .env: FRONTEND_VERSION=1.0.0 -> 1.1.0   (e, se for o caso, NGINX_VERSION=1.28.3-alpine -> 1.28.4-alpine)
-docker compose build frontend
-docker compose up -d
+kubectl -n guess-game exec deploy/guess-game-frontend -- sh -c 'nc -z -w 3 guess-game-postgres 5432 && echo conectou || echo bloqueado'
+# bloqueado
 ```
 
-### Banco
+## Como atualizar um componente
+
+A troca é sempre pela tag da imagem. O Kubernetes faz o rolling update, um pod por vez e sem derrubar o jogo.
+
+**Com Helm:**
 
 ```bash
-# .env: POSTGRES_VERSION=16.16-alpine -> 16.17-alpine
-docker compose up -d
+helm upgrade guess-game k8s/helm/guess-game -n guess-game --reuse-values --set backend.image.tag=1.0.1
+helm upgrade guess-game k8s/helm/guess-game -n guess-game --reuse-values --set frontend.image.tag=1.0.1
+helm upgrade guess-game k8s/helm/guess-game -n guess-game --reuse-values --set postgres.image.tag=16.17-alpine
+
+helm history guess-game -n guess-game
+helm rollback guess-game <revisão> -n guess-game     # volta para uma revisão anterior
 ```
 
-O Compose baixa a imagem nova, recria o `db` com o mesmo volume e reinicia o backend (`depends_on: restart: true`) para ele reconectar. Troca de versão menor (16.x → 16.y) é só a tag. Troca de versão maior (16 → 17) muda o formato dos arquivos do Postgres: é preciso migrar os dados antes (`pg_dump`/`pg_restore` ou `pg_upgrade`).
+**Com `kubectl`:**
 
-Usei `build <serviço>` e depois `up -d` porque o `up -d --build` reconstrói tudo e acaba recriando serviços que não mudaram.
+```bash
+kubectl -n guess-game set image deploy/guess-game-backend backend=docker.io/gabrielf54/guess-game-backend:1.0.1
+kubectl -n guess-game rollout status deploy/guess-game-backend
+kubectl -n guess-game rollout undo deploy/guess-game-backend      # volta a versão anterior
+```
 
-Para voltar uma versão, é só pôr a tag anterior no `.env` e rodar `docker compose up -d` (a imagem antiga continua no Docker local).
+Para mudar o padrão de vez, troque a tag em `k8s/helm/guess-game/values.yaml` e rode `sh k8s/gerar-manifests.sh`.
+
+No Postgres, a troca de versão menor (16.x → 16.y) é só a tag. A troca de versão maior (16 → 17) muda o formato dos arquivos de dados e exige migrar os dados antes (`pg_dump`/`pg_restore`).
 
 ## Código da aplicação sem alteração
 
@@ -219,3 +333,9 @@ O histórico do repositório original foi preservado. Para conferir que o códig
 git diff --stat 2c15943 HEAD -- guess repository run.py requirements.txt start-backend.sh frontend/src frontend/public frontend/package.json frontend/package-lock.json
 # (saída vazia)
 ```
+
+O `docker-compose.yml` e o `.env` da Unidade 1 continuam no repositório e ainda funcionam (`docker compose up -d --build`). O README original do jogo está em [README-ORIGINAL.md](README-ORIGINAL.md).
+
+### Limitação conhecida (da aplicação)
+
+`POST /api/guess/<id>` com um `game_id` que não existe devolve erro 500 em vez de 404. Com o Postgres, a aplicação recebe `None` do banco, e o tratamento de erro dela só cobre `KeyError`. Corrigir isso exigiria mudar o código da aplicação.

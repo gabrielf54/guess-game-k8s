@@ -4,5 +4,8 @@
 Dockerfile text eol=lf
 *.yml text eol=lf
 .env text eol=lf
-*.sql text eol=lf
 scripts/*.py text eol=lf
+*.yaml text eol=lf
+*.tpl text eol=lf
+*.sql text eol=lf
+k8s/helm/**/NOTES.txt text eol=lf
