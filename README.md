@@ -257,7 +257,7 @@ kubectl -n guess-game run carga --image=busybox:1.36 --restart=Never -- \
 kubectl -n guess-game get hpa -w      # Ctrl+C para sair
 ```
 
-Em cerca de 1 minuto, `REPLICAS` sobe de 2 para até 6. Uns 2 minutos depois de a carga acabar, volta para 2. No teste, a CPU passou de 50% e o HPA foi a 6 réplicas. Depois, remova o pod de carga:
+Em 1 a 2 minutos, `REPLICAS` sobe de 2 para até 6. Uns 2 minutos depois de a carga acabar, volta para 2. No teste, a CPU chegou a 245% da meta e o HPA foi a 6 réplicas em cerca de 1min40; terminada a carga, voltou a 2 réplicas em menos de 2 minutos. Depois, remova o pod de carga:
 
 ```bash
 kubectl -n guess-game delete pod carga
@@ -341,3 +341,7 @@ O `docker-compose.yml` e o `.env` da Unidade 1 continuam no repositório e ainda
 ### Limitação conhecida (da aplicação)
 
 `POST /api/guess/<id>` com um `game_id` que não existe devolve erro 500 em vez de 404. Com o Postgres, a aplicação recebe `None` do banco, e o tratamento de erro dela só cobre `KeyError`. Corrigir isso exigiria mudar o código da aplicação.
+
+## Uso de IA
+
+Desenvolvi este projeto com o Claude Code (Anthropic) como assistente.
