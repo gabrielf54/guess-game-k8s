@@ -366,6 +366,28 @@ spec:
         # configuração nova do NGINX = pods novos
         checksum/config: eeb561d7421e96f3303fea1533e305ee3bdcf608f07ad281c7174844fba21b41
     spec:
+      initContainers:
+        # o NGINX cai ao subir se ainda não achar o backend no DNS (cluster recém-criado);
+        # o nginx -t testa a mesma configuração até o nome resolver
+        - name: wait-for-backend-dns
+          image: "docker.io/gabrielf54/guess-game-frontend:1.0.0"
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - until nginx -t -q; do echo "aguardando o DNS do backend"; sleep 2; done
+          volumeMounts:
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: default.conf
+              readOnly: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
       containers:
         - name: frontend
           image: "docker.io/gabrielf54/guess-game-frontend:1.0.0"

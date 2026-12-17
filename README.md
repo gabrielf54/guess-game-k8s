@@ -16,7 +16,7 @@ Este trabalho refaz no Kubernetes o [trabalho da Unidade 1](https://github.com/g
 ### Pré-requisitos
 
 - Docker
-- [k3d](https://k3d.io) v5
+- [k3d](https://k3d.io) v5.4 ou mais novo
 - `kubectl`
 - [Helm](https://helm.sh) 3 ou mais novo (opcional: sem ele, use o caminho B)
 
@@ -34,9 +34,9 @@ k3d cluster create --config k8s/k3d-cluster.yaml
 kubectl get nodes          # 1 server e 2 agents, todos Ready
 ```
 
-O arquivo [`k8s/k3d-cluster.yaml`](k8s/k3d-cluster.yaml) cria o cluster `guess-game` com 1 server e 2 agents. Ele liga a porta **8080** do computador ao NodePort **30080** do frontend.
+O arquivo [`k8s/k3d-cluster.yaml`](k8s/k3d-cluster.yaml) cria o cluster `guess-game` com 1 server e 2 agents. Ele liga a porta **30080** do computador ao NodePort **30080** do frontend.
 
-Se a porta 8080 do computador estiver ocupada, troque `8080:30080` no arquivo por outra porta livre (por exemplo, `8090:30080`) e use essa porta no passo 4.
+Se a porta 30080 do computador estiver ocupada, troque `30080:30080` no arquivo por outra porta livre (por exemplo, `30090:30080`) e use essa porta no passo 4.
 
 Se você já tem um cluster k3d (o da máquina virtual do curso, por exemplo), pule este passo e acesse pelo `port-forward`, como mostra o passo 4.
 
@@ -71,8 +71,8 @@ O resultado esperado:
 
 ### 4. Acesse o jogo
 
-- **No cluster criado no passo 2:** abra **http://localhost:8080**.
-- **Em outro cluster**, ou se a porta 8080 estiver ocupada, use port-forward:
+- **No cluster criado no passo 2:** abra **http://localhost:30080**.
+- **Em outro cluster**, ou se a porta 30080 estiver ocupada, use port-forward:
 
   ```bash
   kubectl -n guess-game port-forward svc/guess-game-frontend 8081:80
@@ -85,13 +85,13 @@ Para jogar:
 1. Em **Maker**, digite uma senha e envie. Guarde o `game_id`.
 2. Em **Breaker**, informe o `game_id` e tente adivinhar a senha.
 
-Pela linha de comando (troque `8080` por `8081` se estiver usando port-forward):
+Pela linha de comando (troque `30080` por `8081` se estiver usando port-forward):
 
 ```bash
-curl -X POST -H "Content-Type: application/json" -d '{"password":"kubernetes"}' http://localhost:8080/api/create
+curl -X POST -H "Content-Type: application/json" -d '{"password":"kubernetes"}' http://localhost:30080/api/create
 # {"game_id":"<id>"}
-curl -X POST -H "Content-Type: application/json" -d '{"guess":"kubernetez"}' http://localhost:8080/api/guess/<id>
-curl -X POST -H "Content-Type: application/json" -d '{"guess":"kubernetes"}' http://localhost:8080/api/guess/<id>
+curl -X POST -H "Content-Type: application/json" -d '{"guess":"kubernetez"}' http://localhost:30080/api/guess/<id>
+curl -X POST -H "Content-Type: application/json" -d '{"guess":"kubernetes"}' http://localhost:30080/api/guess/<id>
 # {"result":"Correct"}
 ```
 
@@ -109,7 +109,7 @@ O `helm uninstall` mantém o volume do banco (PVC): se você instalar o jogo de 
 
 ```
 navegador
-   │  http://localhost:8080  (NodePort 30080, ou port-forward)
+   │  http://localhost:30080  (NodePort 30080, ou port-forward)
    ▼
 Service guess-game-frontend (NodePort)
    ▼
@@ -163,7 +163,7 @@ O Traefik, ingress-controller padrão do k3s, fica desligado no `k8s/k3d-cluster
 
 | Caminho | O que é |
 |---|---|
-| `k8s/k3d-cluster.yaml` | Configuração do cluster k3d: 1 server, 2 agents, porta 8080 → 30080, Traefik desligado. |
+| `k8s/k3d-cluster.yaml` | Configuração do cluster k3d: 1 server, 2 agents, porta 30080 → NodePort 30080, Traefik desligado. |
 | `k8s/helm/guess-game/` | Chart Helm com todos os objetos. Os valores ajustáveis ficam em `values.yaml`. |
 | `k8s/manifests/` | Os mesmos objetos em YAML puro, para o `kubectl apply`. |
 | `k8s/gerar-manifests.sh` | Gera `k8s/manifests/guess-game.yaml` a partir do chart (`helm template`). |
@@ -181,7 +181,7 @@ Os manifestos YAML são gerados a partir do chart, então os dois caminhos de in
 | `upstream` do NGINX fazendo round robin | Service ClusterIP do backend: o kube-proxy distribui as conexões entre os pods |
 | `restart: unless-stopped` | O Kubernetes recria o container ou o pod sozinho |
 | `healthcheck` | `readinessProbe` e `livenessProbe` |
-| `depends_on: service_healthy` | `initContainer` que espera o Postgres responder |
+| `depends_on: service_healthy` | `initContainer` que espera o Postgres responder (no backend) e o DNS do backend (no frontend) |
 | variáveis no `.env` | `values.yaml` do Helm e um Secret para a senha |
 | redes `internal` | NetworkPolicy no banco |
 | porta 8000 publicada | Service NodePort (ou port-forward) |
@@ -221,9 +221,11 @@ behavior:
 
 O NGINX da imagem do frontend é configurado por um ConfigMap montado em `/etc/nginx/conf.d/default.conf`. A configuração da Unidade 1 usava o DNS interno do Docker (`127.0.0.11`), que não existe no Kubernetes. A nova faz `proxy_pass http://guess-game-backend:5000/`: o nome do Service é resolvido pelo CoreDNS, e o Service distribui as conexões entre os pods do backend. Como o NGINX abre uma conexão nova a cada requisição, as requisições se espalham entre as réplicas. No teste de carga com 6 réplicas, cada pod atendeu cerca de 1/6 das requisições.
 
+O NGINX procura o endereço do backend no DNS ao subir e cai se não o encontra, o que acontece num cluster recém-criado, enquanto o CoreDNS ainda não está pronto. Por isso o pod do frontend tem o initContainer `wait-for-backend-dns`, que roda `nginx -t` com a mesma configuração até o nome resolver. Só então o NGINX sobe, sem reinícios.
+
 O React chama a API em `/api`, no mesmo endereço que entregou a página. Por isso não há CORS e o backend não fica exposto fora do cluster.
 
-O frontend é exposto por um **Service NodePort** na porta fixa 30080. O `k8s/k3d-cluster.yaml` liga essa porta à 8080 do computador. Em qualquer outro cluster, o `kubectl port-forward` funciona sem configuração extra. Para usar só port-forward, instale com `--set frontend.service.type=ClusterIP`.
+O frontend é exposto por um **Service NodePort** na porta fixa 30080. O `k8s/k3d-cluster.yaml` liga essa porta à porta 30080 do computador. Em qualquer outro cluster, o `kubectl port-forward` funciona sem configuração extra. Para usar só port-forward, instale com `--set frontend.service.type=ClusterIP`.
 
 ### Segredo e NetworkPolicy
 
@@ -304,15 +306,16 @@ kubectl -n guess-game exec deploy/guess-game-frontend -- sh -c 'nc -z -w 3 guess
 
 A troca é sempre pela tag da imagem. O Kubernetes faz o rolling update, um pod por vez e sem derrubar o jogo.
 
+Para testar, o Docker Hub tem as tags `1.0.1` do backend e do frontend. Elas têm o mesmo conteúdo da `1.0.0` e existem só para demonstrar a atualização.
+
 **Com Helm:**
 
 ```bash
-helm upgrade guess-game k8s/helm/guess-game -n guess-game --reuse-values --set backend.image.tag=1.0.1
-helm upgrade guess-game k8s/helm/guess-game -n guess-game --reuse-values --set frontend.image.tag=1.0.1
-helm upgrade guess-game k8s/helm/guess-game -n guess-game --reuse-values --set postgres.image.tag=16.17-alpine
+helm upgrade guess-game k8s/helm/guess-game -n guess-game --reuse-values --set backend.image.tag=1.0.1 --wait
+helm upgrade guess-game k8s/helm/guess-game -n guess-game --reuse-values --set frontend.image.tag=1.0.1 --wait
 
 helm history guess-game -n guess-game
-helm rollback guess-game <revisão> -n guess-game     # volta para uma revisão anterior
+helm rollback guess-game 1 -n guess-game --wait      # volta para a revisão 1 (a instalação)
 ```
 
 **Com `kubectl`:**
@@ -325,7 +328,7 @@ kubectl -n guess-game rollout undo deploy/guess-game-backend      # volta a vers
 
 Para mudar o padrão de vez, troque a tag em `k8s/helm/guess-game/values.yaml` e rode `sh k8s/gerar-manifests.sh`.
 
-No Postgres, a troca de versão menor (16.x → 16.y) é só a tag. A troca de versão maior (16 → 17) muda o formato dos arquivos de dados e exige migrar os dados antes (`pg_dump`/`pg_restore`).
+No Postgres, a troca de versão menor (16.x → 16.y) é só a tag, com `--set postgres.image.tag=<tag nova>`. A troca de versão maior (16 → 17) muda o formato dos arquivos de dados e exige migrar os dados antes (`pg_dump`/`pg_restore`).
 
 ## Código da aplicação sem alteração
 

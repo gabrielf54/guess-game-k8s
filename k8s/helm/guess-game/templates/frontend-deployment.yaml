@@ -25,6 +25,28 @@ spec:
         # configuração nova do NGINX = pods novos
         checksum/config: {{ include (print $.Template.BasePath "/frontend-configmap.yaml") . | sha256sum }}
     spec:
+      initContainers:
+        # o NGINX cai ao subir se ainda não achar o backend no DNS (cluster recém-criado);
+        # o nginx -t testa a mesma configuração até o nome resolver
+        - name: wait-for-backend-dns
+          image: "{{ .Values.frontend.image.repository }}:{{ .Values.frontend.image.tag }}"
+          imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
+          command:
+            - sh
+            - -c
+            - until nginx -t -q; do echo "aguardando o DNS do backend"; sleep 2; done
+          volumeMounts:
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: default.conf
+              readOnly: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
       containers:
         - name: frontend
           image: "{{ .Values.frontend.image.repository }}:{{ .Values.frontend.image.tag }}"
