@@ -69,6 +69,8 @@ Em outro cluster, ou se a porta estiver ocupada, use port-forward e abra http://
 kubectl -n guess-game port-forward svc/guess-game-frontend 8081:80
 ```
 
+Na VM do curso, que não tem navegador, dá para testar com os `curl` abaixo, de dentro da VM. Para jogar no navegador do seu computador, use o IP da VM na rede host-only (veja com `ip addr`): http://192.168.56.101:30080, por exemplo. Com port-forward, acrescente `--address 0.0.0.0` ao comando, senão ele só aceita conexões de dentro da VM.
+
 No jogo, crie uma senha em Maker, anote o `game_id` e tente adivinhar em Breaker. Também dá para testar pelo terminal (com port-forward, troque 30080 por 8081):
 
 ```bash
