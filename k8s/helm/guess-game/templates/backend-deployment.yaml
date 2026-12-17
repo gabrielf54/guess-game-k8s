@@ -24,11 +24,10 @@ spec:
         {{- include "guess-game.labels" . | nindent 8 }}
         app.kubernetes.io/component: backend
       annotations:
-        # senha nova no Secret = pods novos
         checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
     spec:
       initContainers:
-        # a aplicação conecta no banco ao subir e cai se ele não estiver pronto
+        # a app cai se o banco não estiver pronto
         - name: wait-for-postgres
           image: "{{ .Values.postgres.image.repository }}:{{ .Values.postgres.image.tag }}"
           command:
@@ -79,19 +78,16 @@ spec:
                 secretKeyRef:
                   name: {{ include "guess-game.name" . }}-db
                   key: POSTGRES_PASSWORD
-            # quem reinicia o container é o livenessProbe, não o script
+            # o script não mata o processo aqui, quem reinicia é a liveness
             - name: HEALTHCHECK_MAX_FAILS
               value: "1000000"
-          # recebe tráfego do Service só quando o Flask responde
           readinessProbe:
             httpGet:
               path: /health
               port: http
             initialDelaySeconds: 3
             periodSeconds: 5
-          # A aplicação não reconecta se o Postgres reiniciar: o /health continua "ok",
-          # mas toda jogada dá 500. O script faz uma jogada de verdade passando pelo banco;
-          # 3 falhas seguidas e o kubelet reinicia o container, que abre conexão nova.
+          # a app não reconecta no banco, o /health não pega isso (ver README)
           livenessProbe:
             exec:
               command: ["python", "/usr/local/bin/healthcheck.py"]
@@ -99,7 +95,7 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 8
             failureThreshold: 3
-          # o pod sai do Service antes de o gunicorn parar: sem 502 na atualização e na redução do HPA
+          # evita 502 no rolling update
           lifecycle:
             preStop:
               exec:

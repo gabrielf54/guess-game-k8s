@@ -1,6 +1,4 @@
-# Configuração do NGINX no Kubernetes. Substitui a que vem na imagem, que usava o DNS do Docker.
-# O NGINX serve o React e repassa /api para o Service do backend; quem distribui
-# as requisições entre os pods do backend é o próprio Service.
+# substitui o default.conf da imagem (o de lá usa o DNS do docker)
 apiVersion: v1
 kind: ConfigMap
 metadata:

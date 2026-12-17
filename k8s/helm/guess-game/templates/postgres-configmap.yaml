@@ -1,6 +1,4 @@
-# roda uma vez, quando o volume do banco é criado.
-# Cria a tabela antes dos backends: várias réplicas rodando o CREATE TABLE
-# da aplicação ao mesmo tempo podem dar erro de chave duplicada.
+# cria a tabela antes do backend subir (roda só na criação do volume)
 apiVersion: v1
 kind: ConfigMap
 metadata:

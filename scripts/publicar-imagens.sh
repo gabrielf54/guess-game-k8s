@@ -1,6 +1,6 @@
 #!/bin/sh
-# Constrói e publica as imagens no Docker Hub para amd64 e arm64.
-# Uso: docker login && sh scripts/publicar-imagens.sh <usuario-docker-hub> [versao]
+# build e push das imagens (amd64 e arm64)
+# uso: sh scripts/publicar-imagens.sh <usuario-docker-hub> [versao]
 set -e
 USUARIO="${1:?informe o usuário do Docker Hub}"
 VERSAO="${2:-1.0.0}"

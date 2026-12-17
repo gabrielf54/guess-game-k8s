@@ -1,6 +1,4 @@
 {{- if .Values.backend.hpa.enabled }}
-# Aumenta e diminui as réplicas do backend pelo uso de CPU (metrics-server).
-# A porcentagem é sobre o resources.requests.cpu do container.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:

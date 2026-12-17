@@ -22,12 +22,10 @@ spec:
         {{- include "guess-game.labels" . | nindent 8 }}
         app.kubernetes.io/component: frontend
       annotations:
-        # configuração nova do NGINX = pods novos
         checksum/config: {{ include (print $.Template.BasePath "/frontend-configmap.yaml") . | sha256sum }}
     spec:
       initContainers:
-        # o NGINX cai ao subir se ainda não achar o backend no DNS (cluster recém-criado);
-        # o nginx -t testa a mesma configuração até o nome resolver
+        # sem isso o nginx cai se o DNS do backend ainda não responde
         - name: wait-for-backend-dns
           image: "{{ .Values.frontend.image.repository }}:{{ .Values.frontend.image.tag }}"
           imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
@@ -71,7 +69,6 @@ spec:
               port: http
             initialDelaySeconds: 10
             periodSeconds: 10
-          # o pod sai do Service antes de o NGINX parar
           lifecycle:
             preStop:
               exec:

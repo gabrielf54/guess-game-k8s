@@ -1,4 +1,3 @@
-# StatefulSet: o pod do banco fica ligado ao mesmo volume (PVC) mesmo quando é recriado
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -29,7 +28,7 @@ spec:
             - secretRef:
                 name: {{ include "guess-game.name" . }}-db
           env:
-            # subpasta: o initdb exige diretório vazio
+            # initdb precisa de pasta vazia
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
           volumeMounts:

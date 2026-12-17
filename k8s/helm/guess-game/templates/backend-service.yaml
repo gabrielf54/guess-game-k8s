@@ -1,4 +1,3 @@
-# endereço estável do backend; distribui as requisições entre os pods prontos
 apiVersion: v1
 kind: Service
 metadata:

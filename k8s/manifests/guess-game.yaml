@@ -1,7 +1,7 @@
 # GERADO por k8s/gerar-manifests.sh a partir de k8s/helm/guess-game. Não edite à mão.
 ---
 # Source: guess-game/templates/networkpolicy.yaml
-# Só os pods do backend abrem conexão com o Postgres (como a rede "data" da Unidade 1).
+# só o backend acessa o banco
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -32,7 +32,6 @@ spec:
 
 ---
 # Source: guess-game/templates/secret.yaml
-# credenciais do Postgres, lidas pelo banco e pelo backend
 apiVersion: v1
 kind: Secret
 metadata:
@@ -52,9 +51,7 @@ stringData:
 
 ---
 # Source: guess-game/templates/frontend-configmap.yaml
-# Configuração do NGINX no Kubernetes. Substitui a que vem na imagem, que usava o DNS do Docker.
-# O NGINX serve o React e repassa /api para o Service do backend; quem distribui
-# as requisições entre os pods do backend é o próprio Service.
+# substitui o default.conf da imagem (o de lá usa o DNS do docker)
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -107,9 +104,7 @@ data:
 
 ---
 # Source: guess-game/templates/postgres-configmap.yaml
-# roda uma vez, quando o volume do banco é criado.
-# Cria a tabela antes dos backends: várias réplicas rodando o CREATE TABLE
-# da aplicação ao mesmo tempo podem dar erro de chave duplicada.
+# cria a tabela antes do backend subir (roda só na criação do volume)
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -134,7 +129,6 @@ data:
 
 ---
 # Source: guess-game/templates/backend-service.yaml
-# endereço estável do backend; distribui as requisições entre os pods prontos
 apiVersion: v1
 kind: Service
 metadata:
@@ -240,11 +234,10 @@ spec:
         helm.sh/chart: guess-game-1.0.0
         app.kubernetes.io/component: backend
       annotations:
-        # senha nova no Secret = pods novos
-        checksum/secret: c9d70f67056c39147686f3a9b27626e2fc2241edd8885d73119290338b8c20ec
+        checksum/secret: e34f63b700dee0a4a661eec96e1501d2bd7bfbf001bf6ead89e5ec766cc9ab64
     spec:
       initContainers:
-        # a aplicação conecta no banco ao subir e cai se ele não estiver pronto
+        # a app cai se o banco não estiver pronto
         - name: wait-for-postgres
           image: "docker.io/library/postgres:16.16-alpine"
           command:
@@ -295,19 +288,16 @@ spec:
                 secretKeyRef:
                   name: guess-game-db
                   key: POSTGRES_PASSWORD
-            # quem reinicia o container é o livenessProbe, não o script
+            # o script não mata o processo aqui, quem reinicia é a liveness
             - name: HEALTHCHECK_MAX_FAILS
               value: "1000000"
-          # recebe tráfego do Service só quando o Flask responde
           readinessProbe:
             httpGet:
               path: /health
               port: http
             initialDelaySeconds: 3
             periodSeconds: 5
-          # A aplicação não reconecta se o Postgres reiniciar: o /health continua "ok",
-          # mas toda jogada dá 500. O script faz uma jogada de verdade passando pelo banco;
-          # 3 falhas seguidas e o kubelet reinicia o container, que abre conexão nova.
+          # a app não reconecta no banco, o /health não pega isso (ver README)
           livenessProbe:
             exec:
               command: ["python", "/usr/local/bin/healthcheck.py"]
@@ -315,7 +305,7 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 8
             failureThreshold: 3
-          # o pod sai do Service antes de o gunicorn parar: sem 502 na atualização e na redução do HPA
+          # evita 502 no rolling update
           lifecycle:
             preStop:
               exec:
@@ -363,12 +353,10 @@ spec:
         helm.sh/chart: guess-game-1.0.0
         app.kubernetes.io/component: frontend
       annotations:
-        # configuração nova do NGINX = pods novos
-        checksum/config: eeb561d7421e96f3303fea1533e305ee3bdcf608f07ad281c7174844fba21b41
+        checksum/config: c956804958ec6781831a690a0bcda726271647e06b3d16f72ce50170c454b961
     spec:
       initContainers:
-        # o NGINX cai ao subir se ainda não achar o backend no DNS (cluster recém-criado);
-        # o nginx -t testa a mesma configuração até o nome resolver
+        # sem isso o nginx cai se o DNS do backend ainda não responde
         - name: wait-for-backend-dns
           image: "docker.io/gabrielf54/guess-game-frontend:1.0.0"
           imagePullPolicy: IfNotPresent
@@ -412,7 +400,6 @@ spec:
               port: http
             initialDelaySeconds: 10
             periodSeconds: 10
-          # o pod sai do Service antes de o NGINX parar
           lifecycle:
             preStop:
               exec:
@@ -431,8 +418,6 @@ spec:
 
 ---
 # Source: guess-game/templates/backend-hpa.yaml
-# Aumenta e diminui as réplicas do backend pelo uso de CPU (metrics-server).
-# A porcentagem é sobre o resources.requests.cpu do container.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -467,7 +452,6 @@ spec:
 
 ---
 # Source: guess-game/templates/postgres-statefulset.yaml
-# StatefulSet: o pod do banco fica ligado ao mesmo volume (PVC) mesmo quando é recriado
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -507,7 +491,7 @@ spec:
             - secretRef:
                 name: guess-game-db
           env:
-            # subpasta: o initdb exige diretório vazio
+            # initdb precisa de pasta vazia
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
           volumeMounts:

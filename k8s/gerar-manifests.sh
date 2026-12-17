@@ -1,7 +1,5 @@
 #!/bin/sh
-# Gera k8s/manifests/guess-game.yaml a partir do chart Helm, para instalar sem Helm:
-#   kubectl apply -f k8s/manifests/
-# Rode de novo sempre que mudar o chart ou o values.yaml.
+# gera os YAML puros a partir do chart (rodar de novo quando mudar o chart)
 set -e
 cd "$(dirname "$0")"
 {
